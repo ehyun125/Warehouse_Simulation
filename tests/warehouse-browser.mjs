@@ -1,0 +1,31 @@
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import {mkdir,readFile} from 'node:fs/promises';
+const base=process.env.TEST_URL||'http://127.0.0.1:5173';
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox','--enable-unsafe-swiftshader'],headless:true});
+try{
+ const page=await browser.newPage({viewport:{width:1600,height:1100},deviceScaleFactor:1});page.setDefaultTimeout(30000);const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+ await page.goto(base);await page.locator('#warehouse-scene canvas').waitFor();await page.waitForFunction(()=>document.querySelectorAll('.wh-asset-image img').length===15);
+ assert.equal(await page.locator('#webgl-error').isVisible(),false);assert.equal(await page.locator('[data-add]').count(),15);assert.ok((await page.locator('#line-capacity').textContent()).includes('97.7'));
+ console.log('Warehouse 3D and 15 asset thumbnails rendered');
+ await page.getByRole('button',{name:'컨베이어',exact:true}).click();assert.equal(await page.locator('[data-add]').count(),5);await page.getByRole('button',{name:'전체',exact:true}).click();
+ await page.getByRole('spinbutton',{name:'기장 / 적재부 길이',exact:true}).fill('10');await page.getByRole('spinbutton',{name:'이송 / 주행 속도',exact:true}).fill('60');await page.getByRole('button',{name:'3D · CAPA 적용',exact:true}).click();
+ assert.ok((await page.locator('.wh-calculation>strong').textContent()).includes('3,825'));console.log('Parametric length/speed edit applied');
+ await page.locator('#products-open').click();await page.getByRole('spinbutton',{name:'sku-box weight',exact:true}).fill('51');await page.getByRole('button',{name:'규격 적용 · CAPA 다시 계산'}).click();assert.ok((await page.locator('#compatibility-caption').textContent()).includes('부적합'));
+ await page.locator('#products-open').click();await page.getByRole('spinbutton',{name:'sku-box weight',exact:true}).fill('15');await page.getByRole('spinbutton',{name:'sku-tote length',exact:true}).fill('650');await page.getByRole('button',{name:'규격 적용 · CAPA 다시 계산'}).click();
+ await page.locator('#products-open').click();await page.locator('#add-product').click();const skuName=page.locator('#product-inputs [data-key="name"]').last();await skuName.fill('대형 Box');const skuLength=page.locator('#product-inputs [data-key="length"]').last();await skuLength.fill('1500');await page.getByRole('button',{name:'규격 적용 · CAPA 다시 계산'}).click();await page.locator('#product-select').selectOption({label:'대형 Box'});assert.ok((await page.locator('#product-context').textContent()).includes('1500'));assert.ok((await page.locator('#compatibility-caption').textContent()).includes('부적합'));await page.locator('#product-select').selectOption('sku-box');
+ await page.locator('[data-unit="tote"]').click();assert.ok((await page.locator('#product-context').textContent()).includes('650'));await page.locator('[data-unit="plt"]').click();assert.ok((await page.locator('#product-context').textContent()).includes('800 kg'));await page.locator('[data-unit="box"]').click();
+ await page.locator('[data-add="amr"]').click();await page.locator('[data-add="asrs"]').click();await page.locator('[data-add="palletizer"]').click();await page.locator('[data-add="curve"]').click();assert.ok((await page.locator('#asset-count').textContent()).includes('8'));console.log('Conveyor, vehicle, storage and robot additions verified');
+ await page.locator('[name="angle"]').fill('180');await page.getByRole('button',{name:'3D · CAPA 적용',exact:true}).click();
+ const apiResponse=page.waitForResponse(r=>r.url().includes('/api/warehouse/analyze')&&r.request().method()==='POST');await page.locator('#verify-api').click();const response=await apiResponse;assert.equal(response.status(),200,await response.text());await page.getByRole('status').filter({hasText:'서버 검증 완료'}).waitFor();
+ await page.locator('#tags-open').click();assert.ok((await page.locator('#tags-content').textContent()).includes('EQ-008.CapacityPerHour'));await page.getByRole('button',{name:'태그 창 닫기'}).click();
+ const dl=page.waitForEvent('download');await page.locator('#export').click();const download=await dl;const payload=JSON.parse(await readFile(await download.path(),'utf8'));assert.equal(payload.equipment.length,8);assert.equal(payload.equipment[0].length,10);
+ await page.locator('#delete').click();assert.ok((await page.locator('#asset-count').textContent()).includes('7'));
+ await page.locator('#import-file').setInputFiles({name:'warehouse.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(payload))});await page.waitForFunction(()=>document.querySelector('#asset-count').textContent.startsWith('8'));
+ await page.waitForFunction(()=>document.querySelector('#draft-status').textContent==='저장됨');await page.reload();await page.locator('#warehouse-scene canvas').waitFor();assert.ok((await page.locator('#asset-count').textContent()).includes('8'));
+ // Use a coherent Box route for the final artifact; the catalog still contains every equipment family.
+ const coherent={...payload,equipment:payload.equipment.slice(0,4)};await page.locator('#import-file').setInputFiles({name:'warehouse.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(coherent))});await page.waitForFunction(()=>document.querySelector('#asset-count').textContent.startsWith('4'));
+ await page.locator('#warehouse-scene').scrollIntoViewIfNeeded();await page.locator('#preview').click();await page.evaluate(()=>scrollTo(0,0));await page.waitForTimeout(1200);await mkdir('test-results',{recursive:true});await page.screenshot({path:'test-results/warehouse-desktop.png',fullPage:true});
+ await page.setViewportSize({width:390,height:844});await page.evaluate(()=>scrollTo(0,0));await page.waitForTimeout(500);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile overflow');await page.screenshot({path:'test-results/warehouse-mobile.png',fullPage:true});assert.deepEqual(errors,[]);
+ console.log('Warehouse browser checks passed: all catalog thumbnails, geometry edits, 3 unit profiles, payload rejection, API parity, virtual tags, JSON roundtrip, persistence and mobile.');
+}finally{await browser.close();}

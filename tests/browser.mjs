@@ -1,0 +1,45 @@
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+const base = process.env.TEST_URL || 'http://127.0.0.1:5173';
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--enable-unsafe-swiftshader'] });
+try {
+  const page = await browser.newPage({ viewport: { width: 1512, height: 1200 }, deviceScaleFactor: 1 });
+  page.setDefaultTimeout(20000);
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto(base + '/?mode=production'); await page.getByText('엔진 연결됨', { exact: true }).waitFor();
+  console.log('Browser connected');
+  assert.equal(await page.locator('#scene canvas').count(), 1);
+  assert.equal(await page.locator('#scene-fallback').isVisible(), false);
+  await page.evaluate(async () => { await fetch('/api/commands', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'reset' }) }); });
+  await page.getByRole('button', { name: '실행', exact: true }).click();
+  console.log('Run sent');
+  await page.waitForFunction(() => Number(document.querySelector('#completed').textContent.replaceAll(',', '')) > 0);
+  await page.getByRole('button', { name: '일시정지', exact: true }).click();
+  console.log('Production and pause verified');
+  const elapsed = await page.locator('#elapsed').textContent(); await page.waitForTimeout(500); assert.equal(await page.locator('#elapsed').textContent(), elapsed);
+  await page.getByRole('button', { name: 'PLC 신호', exact: true }).click(); await page.locator('#signals-view code').filter({ hasText: 'ST01.TotalCount' }).waitFor();
+  assert.equal(await page.locator('.tag-row').count(), 16);
+  await page.getByRole('button', { name: 'CPS 아키텍처', exact: true }).click(); await page.getByRole('heading', { name: 'Virtual PLC', exact: true }).waitFor();
+  await page.getByRole('button', { name: '시뮬레이션', exact: true }).click();
+  await page.getByRole('button', { name: '결과 바로 보기' }).click();
+  console.log('Finish sent');
+  await page.waitForFunction(() => document.querySelector('#elapsed').textContent === '08:00:00');
+  const first = Number((await page.locator('#completed').textContent()).replaceAll(',', '')); assert.ok(first > 0);
+  const downloadPromise = page.waitForEvent('download'); await page.getByRole('button', { name: '시나리오 내보내기' }).click(); const download = await downloadPromise; assert.equal(download.suggestedFilename(), 'ehyun-line-a.json');
+  page.on('dialog', d => d.accept());
+  await page.locator('#preset').selectOption('balanced'); await page.getByRole('button', { name: '설정 적용', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#elapsed').textContent === '00:00:00');
+  await page.getByRole('button', { name: '결과 바로 보기' }).click(); await page.waitForFunction(() => document.querySelector('#elapsed').textContent === '08:00:00');
+  const balanced = Number((await page.locator('#completed').textContent()).replaceAll(',', '')); assert.ok(balanced > first);
+  // Restore the default scenario and show it running for the review artifact.
+  await page.locator('#preset').selectOption('bottleneck'); await page.getByRole('button', { name: '설정 적용', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#elapsed').textContent === '00:00:00');
+  await page.getByRole('button', { name: '실행', exact: true }).click(); await page.waitForFunction(() => Number(document.querySelector('#completed').textContent) > 0);
+  await page.getByRole('button', { name: '일시정지', exact: true }).click();
+  await mkdir('test-results', { recursive: true }); await page.screenshot({ path: 'test-results/desktop.png', fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: 'test-results/mobile.png', fullPage: true });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'mobile layout must not overflow');
+  assert.deepEqual(errors, []);
+  console.log(`Browser checks passed: WebGL scene, run/pause, 16 PLC tags, architecture, export, configuration, mobile; bottleneck ${first} → balanced ${balanced} units.`);
+} finally { await browser.close(); }

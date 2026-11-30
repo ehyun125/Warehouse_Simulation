@@ -1,0 +1,7 @@
+const legacyKey='forge.warehouse.v1';
+function database(){return new Promise((resolve,reject)=>{const req=indexedDB.open('ehyun-warehouse-studio',1);req.onupgradeneeded=()=>req.result.createObjectStore('draft');req.onerror=()=>reject(req.error);req.onsuccess=()=>resolve(req.result);});}
+export async function loadDraft(){let local=null,value=null;try{local=JSON.parse(localStorage.getItem(legacyKey));}catch{}try{const db=await database();value=await new Promise((resolve,reject)=>{const req=db.transaction('draft').objectStore('draft').get('current');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});db.close();}catch{}const newest=(local?.savedAt??0)>(value?.savedAt??0)?local:value??local;return newest?.config??newest;}
+async function writeDraft(payload,backup){try{const db=await database();await new Promise((resolve,reject)=>{const tx=db.transaction('draft','readwrite');tx.objectStore('draft').put(payload,'current');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});db.close();}catch(error){if(!backup)throw error;}}
+
+let pending=Promise.resolve(),lastTime=0;
+export function saveDraft(config){const savedAt=lastTime=Math.max(Date.now(),lastTime+.001),payload={savedAt,config};let backup=false;try{const data=JSON.stringify(payload);if(data.length<3500000){localStorage.setItem(legacyKey,data);backup=true;}}catch{}pending=pending.catch(()=>{}).then(()=>writeDraft(payload,backup));return pending;}
