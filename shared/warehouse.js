@@ -1,4 +1,5 @@
 import {defaultBuilding,validateLayout,checkInterference} from './layout.js';
+import {validateSIProject} from './si-project.js';
 // SI units internally: equipment m, m/min, kg; handling-unit dimensions mm.
 const conveyor = { length: 5, width: .8, height: .8, speed: 30, rise: 1.5, radius: 2, angle: 90, maxLoad: 50, maxHeight: 1, lineLoad: 100 };
 const machine = { length: 6, width: 1.5, height: 5, speed: 90, verticalSpeed: 30, maxLoad: 1500, maxHeight: 2, loadSeconds: 8, dwell: 2, levels: 5, bays: 5 };
@@ -56,6 +57,7 @@ export function validateWarehouse(input) {
   let assetBytes=0;
   for(const e of result.equipment){e.y??=0;if(!finite(e.y,0,40))fail('설비 기준 높이 Y는 0~40m입니다.');if(e.model){if(!['glb','gltf','stl','obj'].includes(e.model.format)||typeof e.model.name!=='string'||e.model.name.length>120)fail('3D 파일 메타데이터를 확인하세요.');if(e.model.data){if(typeof e.model.data!=='string'||e.model.data.length>14000000||!/^[A-Za-z0-9+/]*={0,2}$/.test(e.model.data))fail('3D 파일은 최대 10MB입니다.');assetBytes+=e.model.data.length;}}}
   if(assetBytes>28000000)fail('포함된 3D 파일의 합계는 약 20MB 이하여야 합니다.');
+  result.si=validateSIProject(result.si,result.equipment);
   return result;
 }
 export function analyzeEquipment(e, p) {

@@ -5,7 +5,7 @@ const base=process.env.TEST_URL||'http://127.0.0.1:5173';
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox','--enable-unsafe-swiftshader'],headless:true});
 try{
  const page=await browser.newPage({viewport:{width:1600,height:1100},deviceScaleFactor:1});page.setDefaultTimeout(30000);const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
- await page.goto(base);await page.locator('#warehouse-scene canvas').waitFor();await page.waitForFunction(()=>document.querySelectorAll('.wh-asset-image img').length===15);
+ await page.goto(base);await page.locator('#si-tab-4').click();await page.locator('#warehouse-scene canvas').waitFor();await page.waitForFunction(()=>document.querySelectorAll('.wh-asset-image img').length===15);
  assert.equal(await page.locator('#webgl-error').isVisible(),false);assert.equal(await page.locator('[data-add]').count(),15);assert.ok((await page.locator('#line-capacity').textContent()).includes('97.7'));
  console.log('Warehouse 3D and 15 asset thumbnails rendered');
  await page.getByRole('button',{name:'컨베이어',exact:true}).click();assert.equal(await page.locator('[data-add]').count(),5);await page.getByRole('button',{name:'전체',exact:true}).click();

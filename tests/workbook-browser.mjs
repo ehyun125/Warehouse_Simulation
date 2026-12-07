@@ -1,0 +1,36 @@
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+import {readFile,mkdir} from 'node:fs/promises';
+import {defaultWarehouse,validateWarehouse} from '../shared/warehouse.js';
+import {defaultEconomics} from '../shared/economics.js';
+const base=process.env.TEST_URL||'http://127.0.0.1:5173';
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader']});
+try{
+  const page=await browser.newPage({viewport:{width:1600,height:1100}});page.setDefaultTimeout(30000);const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+  await page.goto(base);await page.locator('#si-tab-8').waitFor();assert.equal(await page.locator('[role="tab"]').count(),8);
+  const fixture=validateWarehouse(defaultWarehouse()),e=defaultEconomics();e.years=2;e.discountRate=10;e.capex=e.capex.slice(0,1);e.capex[0].unitCost=100;e.opex=e.opex.slice(0,1);e.opex[0].baseline=100;e.opex[0].proposed=40;e.benefits=[];fixture.si.economics=e;fixture.si.sheet=5;
+  const restore=async()=>{await page.locator('#import-file').setInputFiles({name:'investment.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture))});await page.locator('#si-sheet-5').waitFor();};
+  const change=async(selector,value)=>{await page.locator(selector).fill(value);await page.locator(selector).press('Tab');};
+  await restore();assert.match(await page.locator('#econ-npv').textContent(),/4\.13/);assert.match(await page.locator('#econ-annual-roi').textContent(),/60/);assert.match(await page.locator('#econ-period-roi').textContent(),/20/);
+  await change('[data-econ-id="CAP-001"] [data-econ-key="source"]','견적 R01');await page.locator('[data-econ-id="CAP-001"] [data-econ-key="status"]').selectOption('confirmed');
+  await page.locator('[data-econ-id="CAP-001"] [data-econ-key="equipmentId"]').selectOption('EQ-001');assert.ok(await page.locator('[data-econ-id="CAP-001"] [data-econ-key="quantity"]').isDisabled());
+  await page.locator('#si-tab-3').click();await change('[data-si-equipment="EQ-001"] [data-si-asset="count"]','2');await page.locator('#si-tab-5').click();assert.match(await page.locator('#econ-investment').textContent(),/200/);assert.equal(await page.locator('[data-econ-id="CAP-001"] [data-econ-key="quantity"]').inputValue(),'2');assert.match(await page.locator('#econ-npv').textContent(),/-95\.87/);
+  // A removed asset cannot silently turn a linked budget row into a free item.
+  await page.locator('#si-tab-4').click();await page.locator('#delete').click();await page.locator('#si-tab-5').click();assert.match(await page.locator('#econ-status').textContent(),/연결 확인 필요/);assert.match(await page.locator('#econ-npv').textContent(),/—/);
+  await restore();
+  await change('[data-econ-setting="workingCapital"]','20');await change('[data-econ-setting="residualValue"]','30');await change('[data-econ-setting="decommissionCost"]','10');assert.match(await page.locator('#econ-investment').textContent(),/120/);
+  const csvPromise=page.waitForEvent('download');await page.locator('#econ-csv').click();const csv=await csvPromise;const csvText=await readFile(await csv.path(),'utf8');assert.match(csvText,/0,0,0,-120,-120/);assert.match(csvText,/2,60,40,0,100/);
+  const mdPromise=page.waitForEvent('download');await page.locator('#econ-export').click();const md=await mdPromise;const mdText=await readFile(await md.path(),'utf8');assert.match(mdText,/EXT-03/);assert.match(mdText,/초기 투자 120.00/);assert.ok(mdText.lastIndexOf('## 출처 및 근거')>mdText.indexOf('### 현금흐름'));
+  await page.locator('#econ-status [data-source-link="EXT-03"]').click();assert.equal(await page.locator('#si-tab-8').getAttribute('aria-selected'),'true');assert.match(await page.locator('#source-EXT-03 a').getAttribute('href'),/031ed55d322b7aad57311b9d63b589c79df942a1/);
+  await page.locator('#si-tab-6').click();assert.equal(await page.locator('[data-wp-select]').count(),95);await page.locator('#wp-search').fill('VNA');await page.locator('[data-wp-select="vna"]').click();await page.waitForFunction(()=>document.querySelector('#wp-detail img')?.naturalWidth>0);assert.match(await page.locator('#wp-detail').textContent(),/DOC-02/);assert.match(await page.locator('#wp-detail').textContent(),/바닥/);
+  await page.locator('#wp-search').fill('Chain Conveyor');await page.locator('[data-wp-select="chain"]').click();assert.equal(await page.locator('#wp-detail [data-wp-add]').count(),0);assert.match(await page.locator('#wp-detail').textContent(),/목록 중심/);
+  await page.locator('#wp-search').fill('AMR');await page.locator('[data-wp-select="amr"]').click();await page.locator('#wp-detail [data-wp-add="amr"]').click();await page.locator('#si-sheet-3').waitFor();assert.equal(await page.locator('.si-spec').count(),5);
+  await page.locator('#si-tab-7').click();assert.match(await page.locator('#si-sheet-7').textContent(),/P95는 95%/);await page.locator('[data-guide-margin="20"]').click();const guideDownload=page.waitForEvent('download');await page.locator('#guide-export').click();const guide=await guideDownload;const guideText=await readFile(await guide.path(),'utf8');assert.match(guideText,/## 출처 및 근거/);assert.match(guideText,/EXT-01/);assert.match(guideText,/20%/);await page.locator('#si-tab-1').click();assert.equal(await page.locator('[data-si-field="margin"]').inputValue(),'20');
+  await page.locator('#si-tab-5').click();await page.waitForFunction(()=>document.querySelector('#si-save-status').textContent==='저장됨');await page.reload();await page.locator('#si-sheet-5').waitFor();assert.equal(await page.locator('[data-econ-setting="workingCapital"]').inputValue(),'20');
+  const jsonPromise=page.waitForEvent('download');await page.locator('#export').click();const json=await jsonPromise;const payload=JSON.parse(await readFile(await json.path(),'utf8'));assert.equal(payload.si.sheet,5);assert.equal(payload.si.economics.residualValue,30);assert.equal(payload.si.margin,20);
+  await mkdir('test-results',{recursive:true});await page.evaluate(()=>document.querySelector('#wh-toast').hidden=true);
+  for(const i of [5,6,7,8]){await page.locator('#si-tab-'+i).click();await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:`test-results/workbook-${i}.png`,fullPage:true});}
+  await page.setViewportSize({width:390,height:844});for(let i=1;i<=8;i++){await page.locator('#si-tab-'+i).click();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`sheet ${i} mobile overflow`);if(i>=5)await page.screenshot({path:`test-results/workbook-${i}-mobile.png`,fullPage:true});}
+  await page.locator('#si-tab-8').focus();await page.keyboard.press('ArrowRight');assert.equal(await page.locator('#si-tab-1').getAttribute('aria-selected'),'true');await page.keyboard.press('End');assert.equal(await page.locator('#si-tab-8').getAttribute('aria-selected'),'true');assert.deepEqual(errors,[]);
+  console.log('8-sheet workbook passed: exact financial values, linked/deleted equipment costs, terminal cashflows, reports with sources, whitepaper images/search/add, margin guidance, persistence, JSON, mobile and keyboard navigation.');
+}finally{await browser.close();}
