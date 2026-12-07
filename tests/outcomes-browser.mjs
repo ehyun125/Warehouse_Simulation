@@ -1,0 +1,27 @@
+import {chromium} from 'playwright';
+import {readFile,mkdir} from 'node:fs/promises';
+import assert from 'node:assert/strict';
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader']});
+try{
+  const page=await browser.newPage({viewport:{width:1600,height:1100}}),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
+  await page.goto(process.env.TEST_URL||'http://127.0.0.1:5173');await page.locator('#oc-intent').waitFor();
+  assert.equal(await page.locator('#consulting-context>details').getAttribute('open'),null);
+  await page.locator('#oc-intent').fill('피킹 인력 부담을 줄이고 싶다');assert.ok((await page.locator('[data-oc-add="labor"]').getAttribute('class')).includes('oc-match'));await page.locator('[data-oc-add="labor"]').click();
+  const row=page.locator('[data-outcome="OBJ-001"]');assert.equal(await row.locator('[data-oc-key="baseline"]').inputValue(),'');assert.match(await row.locator('[data-oc-results]').textContent(),/미정/);
+  const edit=async(key,value)=>{const el=row.locator(`[data-oc-key="${key}"]`);await el.fill(String(value));await el.press('Tab');};
+  for(const[k,v]of Object.entries({baseline:6,target:4,scale:120000,scope:'같은 피킹 업무·물량·SKU·교대, 휴게 별도',baselinePeriod:'동일 운영 캘린더 1년',baselineSource:'작업 로그 R01',targetSource:'설계 가정 R02',owner:'연구 담당'}))await edit(k,v);
+  await row.locator('[data-oc-key="comparable"]').check();assert.match(await row.locator('[data-oc-badge]').textContent(),/4,000/);
+  await row.getByText('도입 후 실측과 목표 비교',{exact:true}).click();for(const[k,v]of Object.entries({observed:5,observedPeriod:'도입 후 비교 기간',observedSource:'작업 로그 R03'}))await edit(k,v);assert.match(await row.locator('.oc-evaluation').textContent(),/목표 미달/);assert.match(await row.locator('.oc-evaluation').textContent(),/50%/);
+  await row.getByText('연간 현금 효과와 경제성 연결',{exact:true}).click();for(const[k,v]of Object.entries({unitCost:20000,cashRate:25,costSource:'실제 회피 인건비 25% · 다른 항목 중복 제외'}))await edit(k,v);assert.ok(await row.locator('[data-oc-link]').isDisabled());await row.locator('[data-oc-key="costExclusive"]').check();assert.match(await row.locator('.oc-cash').textContent(),/2,000/);
+  await row.locator('[data-oc-cost-target]').selectOption('OPX-001');await row.locator('[data-oc-link]').click();await page.locator('#si-tab-5').click();assert.match(await page.locator('#econ-net').textContent(),/2,000/);assert.ok(await page.locator('[data-econ-id="OPX-001"] [data-econ-key="proposed"]').isDisabled());
+  await page.locator('#si-tab-1').click();await edit('target',3);await page.locator('#si-tab-5').click();assert.match(await page.locator('#econ-status').textContent(),/OBJ-001/);assert.match(await page.locator('#econ-npv').textContent(),/—/);
+  await page.locator('#si-tab-1').click();await row.locator('[data-oc-link]').click();await page.locator('#si-tab-5').click();assert.match(await page.locator('#econ-net').textContent(),/3,000/);
+  await page.locator('#si-tab-1').click();await page.locator('#oc-intent').fill('처리 생산성 개선');await page.locator('[data-oc-add="capacity"]').click();const capacity=page.locator('[data-outcome="OBJ-002"]');await capacity.locator('[data-oc-model]').click();assert.ok(Number(await capacity.locator('[data-oc-key="target"]').inputValue())>0);assert.match(await capacity.locator('[data-oc-key="targetSource"]').inputValue(),/해석식/);
+  const downloadEvent=page.waitForEvent('download');await page.locator('#export').click();const download=await downloadEvent,model=JSON.parse(await readFile(await download.path(),'utf8'));assert.equal(model.si.consulting.outcomes.length,2);assert.equal(model.si.consulting.outcomes[0].observed,5);assert.equal(model.si.economics.opex[0].outcomeId,'OBJ-001');
+  await page.locator('#si-tab-4').click();const reportEvent=page.waitForEvent('download');await page.locator('#si-report-export').click();const report=await reportEvent,md=await readFile(await report.path(),'utf8');assert.match(md,/정성 목표와 정량 효과/);assert.match(md,/APP-03/);
+  await page.waitForFunction(()=>document.querySelector('#si-save-status').textContent==='저장됨');await page.reload();await page.locator('#si-tab-1').click();assert.equal(await row.locator('[data-oc-key="target"]').inputValue(),'3');
+  await row.locator('summary').first().click();await row.locator('[data-oc-remove]').click();await page.locator('#si-tab-5').click();assert.match(await page.locator('#econ-status').textContent(),/정량 목표 OBJ-001 없음/);await page.locator('[data-econ-unlink-outcome="OPX-001"]').click();assert.equal(await page.locator('[data-econ-id="OPX-001"] [data-econ-key="proposed"]').isDisabled(),false);
+  await page.locator('#si-tab-1').click();await capacity.locator('summary').first().click();await mkdir('test-results',{recursive:true});await page.evaluate(()=>document.querySelector('#wh-toast').hidden=true);await page.screenshot({path:'test-results/outcomes-desktop.png',fullPage:true});
+  await page.setViewportSize({width:390,height:844});await page.screenshot({path:'test-results/outcomes-mobile.png',fullPage:true});for(let i=1;i<=8;i++){await page.locator('#si-tab-'+i).click();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`mobile overflow sheet ${i}`);}assert.deepEqual(errors,[]);
+  console.log('Outcome workflow passed: intent, empty values, hours, cash realization, observed comparison, OPEX update/staleness/unlink, CAPA snapshot, JSON/report, persistence and mobile.');
+}finally{await browser.close();}

@@ -5,6 +5,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'
 try{
   const page=await browser.newPage({viewport:{width:1600,height:1100}});page.setDefaultTimeout(30000);const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
   await page.goto(process.env.TEST_URL||'http://127.0.0.1:5173');await page.locator('#consulting-context').waitFor();
+  await page.locator('#consulting-context>details').evaluate(el=>el.open=true);
   const edit=async(s,v)=>{await page.locator(s).fill(v);await page.locator(s).press('Tab');};
   await edit('[data-cn="context.storePlan"]','3년 내 매장 확대');await edit('[data-cn="context.revenuePlan"]','매출 4배, 판매단가·상품 구성 별도 검토');
   await page.locator('#si-add-requirement').click();await edit('[data-si-req="text"]','피크 출고 조건 충족');
